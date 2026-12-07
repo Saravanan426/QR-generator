@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sign In — Mobile QR Code Generator</title>
+  <meta name="theme-color" content="#2563eb" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+  <link rel="stylesheet" href="styles.css" />
+  <script src="login.js" defer></script>
+</head>
+<body>
+  <main class="auth-shell">
+    <section class="card auth-card" aria-label="Account authentication">
+      <header class="auth-header">
+        <h1>Mobile QR Generator</h1>
+        <p>Sign in or create an account to open the generator and save your QR history.</p>
+      </header>
+
+      <div class="tabs auth-tabs" role="tablist" aria-label="Authentication mode">
+        <button type="button" class="tab active" data-auth-mode="login" role="tab" aria-selected="true">
+          Sign In
+        </button>
+        <button type="button" class="tab" data-auth-mode="register" role="tab" aria-selected="false">
+          Create Account
+        </button>
+      </div>
+
+      <form id="auth-form" novalidate>
+        <div id="name-group" class="field-group hidden">
+          <label for="auth-name">Full Name</label>
+          <input id="auth-name" type="text" placeholder="Saravanan" autocomplete="name" />
+        </div>
+
+        <div class="field-group">
+          <label for="auth-email">Email</label>
+          <input
+            id="auth-email"
+            type="email"
+            placeholder="saran123@gmail.com"
+            autocomplete="email"
+            required
+          />
+        </div>
+
+        <div class="field-group">
+          <label for="auth-password">Password</label>
+          <input
+            id="auth-password"
+            type="password"
+            placeholder="At least 6 characters"
+            autocomplete="current-password"
+            required
+          />
+        </div>
+
+        <p id="auth-error" class="error hidden" role="alert"></p>
+
+        <button type="submit" id="auth-submit" class="btn primary full-width auth-submit">
+          Sign In
+        </button>
+      </form>
+
+      <p id="server-hint" class="auth-hint hidden">
+        Start the server with <code>npm start</code> and open <code>http://localhost:3000</code>.
+      </p>
+    </section>
+  </main>
+</body>
+</html>

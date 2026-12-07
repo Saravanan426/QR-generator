@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mobile Number QR Code Generator</title>
+  <meta name="theme-color" content="#2563eb" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+  <link rel="stylesheet" href="styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+
+<body>
+  <main class="container">
+    <div id="user-bar" class="topbar hidden">
+      <button type="button" id="install-btn" class="btn-link hidden">Install App</button>
+      <span id="user-label" class="user-pill"></span>
+      <button type="button" id="logout-btn" class="btn-link">Logout</button>
+    </div>
+
+    <header class="header">
+      <h1>Mobile QR Code Generator</h1>
+      <p>Create scannable QR codes for calls, SMS, WhatsApp chats, or contact cards.</p>
+    </header>
+
+    <div class="grid">
+      <section class="card controls" aria-label="QR code settings">
+        <div class="tabs" role="tablist" aria-label="QR code action">
+          <button type="button" class="tab active" data-mode="tel" role="tab" aria-selected="true">Call</button>
+          <button type="button" class="tab" data-mode="sms" role="tab" aria-selected="false">SMS</button>
+          <button type="button" class="tab" data-mode="whatsapp" role="tab" aria-selected="false">WhatsApp</button>
+          <button type="button" class="tab" data-mode="vcard" role="tab" aria-selected="false">Contact</button>
+        </div>
+
+        <form id="qr-form" novalidate>
+          <div class="field-group">
+            <label for="country-code">Mobile Number</label>
+            <div class="phone-row">
+              <select id="country-code" aria-label="Country code">
+                <option value="+1">+1 (US/CA)</option>
+                <option value="+44">+44 (UK)</option>
+                <option value="+91" selected>+91 (IN)</option>
+                <option value="+61">+61 (AU)</option>
+                <option value="+49">+49 (DE)</option>
+                <option value="+33">+33 (FR)</option>
+                <option value="+81">+81 (JP)</option>
+                <option value="+65">+65 (SG)</option>
+                <option value="+971">+971 (AE)</option>
+                <option value="+55">+55 (BR)</option>
+                <option value="custom">Custom</option>
+              </select>
+              <input id="custom-code" type="text" class="hidden" placeholder="+880" aria-label="Custom country code"
+                maxlength="6" />
+              <input id="phone-number" type="tel" placeholder="98765 43210" autocomplete="tel-national" required />
+            </div>
+            <small class="hint">Tip: You can also paste a full number starting with <code>+</code>.</small>
+            <p id="error-msg" class="error hidden" role="alert"></p>
+          </div>
+
+          <div id="message-fields" class="field-group hidden">
+            <label for="message-text">Pre-filled Message <span class="optional">(optional)</span></label>
+            <textarea id="message-text" rows="3" placeholder="Hi! I scanned your QR code."></textarea>
+          </div>
+
+          <div id="vcard-fields" class="hidden">
+            <div class="field-group">
+              <label for="contact-name">Full Name <span class="optional">(optional)</span></label>
+              <input id="contact-name" type="text" placeholder="Saravanan" />
+            </div>
+            <div class="two-col">
+              <div class="field-group">
+                <label for="contact-org">Company <span class="optional">(optional)</span></label>
+                <input id="contact-org" type="text" placeholder="SAARAA Tech" />
+              </div>
+              <div class="field-group">
+                <label for="contact-email">Email <span class="optional">(optional)</span></label>
+                <input id="contact-email" type="email" placeholder="saran123@gmail.com" />
+              </div>
+            </div>
+          </div>
+
+          <details class="customize">
+            <summary>Customize Appearance</summary>
+            <div class="customize-grid">
+              <div class="field-group">
+                <label for="fg-color">QR Color</label>
+                <input id="fg-color" type="color" value="#111827" />
+              </div>
+              <div class="field-group">
+                <label for="bg-color">Background</label>
+                <input id="bg-color" type="color" value="#ffffff" />
+              </div>
+              <div class="field-group">
+                <label for="qr-size">Size</label>
+                <select id="qr-size">
+                  <option value="200">200 x 200 px</option>
+                  <option value="280" selected>280 x 280 px</option>
+                  <option value="360">360 x 360 px</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label for="ec-level">Error Correction</label>
+                <select id="ec-level">
+                  <option value="L">L (7%)</option>
+                  <option value="M" selected>M (15%)</option>
+                  <option value="Q">Q (25%)</option>
+                  <option value="H">H (30%)</option>
+                </select>
+              </div>
+            </div>
+            <p id="contrast-warning" class="warning hidden">Low color contrast may make this QR code hard to scan.</p>
+          </details>
+        </form>
+      </section>
+
+      <section class="card preview-card" aria-label="QR code preview">
+        <div class="qr-stage" id="qr-stage">
+          <canvas id="qr-canvas" width="280" height="280" aria-label="Generated QR code"></canvas>
+          <div id="qr-placeholder" class="placeholder">
+            Enter a mobile number to generate your QR code
+          </div>
+        </div>
+
+        <div class="payload-box">
+          <div class="payload-header">
+            <span>Encoded Data</span>
+            <button type="button" id="copy-btn" class="btn-link" disabled>Copy</button>
+          </div>
+          <pre id="payload-preview">—</pre>
+        </div>
+
+        <div class="actions">
+          <button type="button" id="download-png" class="btn primary" disabled>Download PNG</button>
+          <button type="button" id="download-svg" class="btn secondary" disabled>Download SVG</button>
+        </div>
+        <button type="button" id="save-history" class="btn ghost full-width" disabled>Save to History</button>
+
+        <p id="lib-error" class="error hidden" role="alert">
+          Could not load the QR library. Check your internet connection and reload the page.
+        </p>
+      </section>
+    </div>
+
+    <section class="card history-card" aria-label="Saved QR history">
+      <div class="history-header">
+        <div>
+          <h2>Saved History</h2>
+          <p id="storage-mode" class="history-sub">Checking storage…</p>
+        </div>
+        <button type="button" id="clear-history" class="btn-link" disabled>Clear All</button>
+      </div>
+      <ul id="history-list" class="history-list"></ul>
+      <p id="history-empty" class="history-empty">No saved QR codes yet.</p>
+    </section>
+  </main>
+</body>
+
+</html>
