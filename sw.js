@@ -1,8 +1,10 @@
-const CACHE_NAME = "mobile-qr-static-v1";
+const CACHE_NAME = "mobile-qr-static-v2";
 const STATIC_ASSETS = [
+  "/login.html",
   "/styles.css",
   "/app.js",
   "/login.js",
+  "/config.js",
   "/manifest.json",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
@@ -35,8 +37,16 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Never intercept API or page navigation auth redirects with stale cache
-  if (url.pathname.startsWith("/api/") || request.mode === "navigate") {
+  // Never cache API responses
+  if (url.pathname.startsWith("/api/")) {
+    return;
+  }
+
+  // Network-first for HTML navigations so auth redirects always stay fresh
+  if (request.mode === "navigate") {
+    event.respondWith(
+      fetch(request).catch(() => caches.match("/login.html"))
+    );
     return;
   }
 

@@ -14,9 +14,11 @@
   const passwordInput = document.getElementById("auth-password");
   const errorEl = document.getElementById("auth-error");
   const submitBtn = document.getElementById("auth-submit");
+  const installBtn = document.getElementById("login-install-btn");
   const serverHint = document.getElementById("server-hint");
 
   let mode = "login";
+  let deferredInstallPrompt = null;
 
   function apiUrl(path) {
     return `${apiBase}${path}`;
@@ -141,5 +143,24 @@
       submitBtn.disabled = false;
       submitBtn.textContent = prevText;
     }
+  });
+
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    installBtn.classList.remove("hidden");
+  });
+
+  installBtn.addEventListener("click", async () => {
+    if (!deferredInstallPrompt) return;
+    deferredInstallPrompt.prompt();
+    await deferredInstallPrompt.userChoice;
+    deferredInstallPrompt = null;
+    installBtn.classList.add("hidden");
+  });
+
+  window.addEventListener("appinstalled", () => {
+    deferredInstallPrompt = null;
+    installBtn.classList.add("hidden");
   });
 })();
