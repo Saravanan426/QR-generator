@@ -38,6 +38,10 @@
   const installBtn = document.getElementById("install-btn");
 
   const LOCAL_STORAGE_KEY = "mobile_qr_history_v1";
+  const TOKEN_KEY = "mobile_qr_token_v1";
+  const apiBase = String((window.APP_CONFIG && window.APP_CONFIG.apiBaseUrl) || "").replace(/\/+$/, "");
+  const isCapacitor = Boolean(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+  const isHttp = window.location.protocol.startsWith("http");
 
   let activeMode = "tel";
   let lastPayload = "";
@@ -45,6 +49,30 @@
   let lastPhone = null;
   let useServerApi = false;
   let deferredInstallPrompt = null;
+
+  function apiUrl(path) {
+    return `${apiBase}${path}`;
+  }
+
+  function getAuthHeaders(extra = {}) {
+    const headers = { ...extra };
+    try {
+      const token = localStorage.getItem(TOKEN_KEY);
+      if (token) headers.Authorization = `Bearer ${token}`;
+    } catch {
+      // Ignore storage access errors
+    }
+    return headers;
+  }
+
+  function redirectToLogin() {
+    try {
+      localStorage.removeItem(TOKEN_KEY);
+    } catch {
+      // Ignore storage access errors
+    }
+    window.location.replace(isCapacitor ? "login.html" : "/login.html");
+  }
 
   function sanitizePhoneParts() {
     const raw = phoneInput.value.trim();
@@ -411,13 +439,22 @@
   }
 
   async function initHistory() {
-    if (window.location.protocol.startsWith("http")) {
+    if (isCapacitor && !localStorage.getItem(TOKEN_KEY)) {
+      redirectToLogin();
+      return;
+    }
+
+    if (isHttp || apiBase) {
       try {
-        const health = await fetch("/api/health");
+        const health = await fetch(apiUrl("/api/health"), { credentials: "include" });
         if (health.ok) {
-          const meRes = await fetch("/api/auth/me");
+          const healthData = await health.json().catch(() => ({}));
+          const meRes = await fetch(apiUrl("/api/auth/me"), {
+            headers: getAuthHeaders(),
+            credentials: "include",
+          });
           if (meRes.status === 401) {
-            window.location.replace("/login.html");
+            redirectToLogin();
             return;
           }
           if (meRes.ok) {
@@ -426,12 +463,10 @@
             userBar.classList.remove("hidden");
           }
           useServerApi = true;
-          storageModeLabel.textContent = "Saved on Node.js backend";
-          const res = await fetch("/api/history");
-          if (res.status === 401) {
-            window.location.replace("/login.html");
-            return;
-          }
+          storageModeLabel.textContent =
+            healthData.storage === "mongodb" ? "Saved in MongoDB" : "Saved on Node.js backend";
+          const res = await apiFetch("/api/history");
+          if (!res || !res.ok) return;
           const data = await res.json();
           renderHistoryList(data.items || []);
           return;
@@ -446,10 +481,14 @@
     renderHistoryList(readLocalHistory());
   }
 
-  async function apiFetch(url, options) {
-    const res = await fetch(url, options);
+  async function apiFetch(path, options = {}) {
+    const res = await fetch(apiUrl(path), {
+      ...options,
+      credentials: "include",
+      headers: getAuthHeaders(options.headers || {}),
+    });
     if (res.status === 401) {
-      window.location.replace("/login.html");
+      redirectToLogin();
       return null;
     }
     return res;
@@ -529,16 +568,20 @@
 
   logoutBtn.addEventListener("click", async () => {
     try {
-      await fetch("/api/auth/logout", { method: "POST" });
+      await fetch(apiUrl("/api/auth/logout"), {
+        method: "POST",
+        headers: getAuthHeaders(),
+        credentials: "include",
+      });
     } finally {
-      window.location.assign("/login.html");
+      redirectToLogin();
     }
   });
 
   saveHistoryBtn.addEventListener("click", saveCurrentToHistory);
   clearHistoryBtn.addEventListener("click", clearAllHistory);
 
-  if (window.location.protocol.startsWith("http") && "serviceWorker" in navigator) {
+  if (!isCapacitor && isHttp && "serviceWorker" in navigator) {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
   }
 

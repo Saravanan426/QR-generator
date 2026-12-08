@@ -1,0 +1,8 @@
+{
+  "appId": "com.saaraatech.qrgenerator",
+  "appName": "Mobile QR Generator",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  }
+}

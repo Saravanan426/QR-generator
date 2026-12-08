@@ -1,6 +1,11 @@
 (() => {
   "use strict";
 
+  const TOKEN_KEY = "mobile_qr_token_v1";
+  const apiBase = String((window.APP_CONFIG && window.APP_CONFIG.apiBaseUrl) || "").replace(/\/+$/, "");
+  const isCapacitor = Boolean(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+  const isHttp = window.location.protocol.startsWith("http");
+
   const tabs = document.querySelectorAll("[data-auth-mode]");
   const form = document.getElementById("auth-form");
   const nameGroup = document.getElementById("name-group");
@@ -13,10 +18,32 @@
 
   let mode = "login";
 
-  if (!window.location.protocol.startsWith("http")) {
+  function apiUrl(path) {
+    return `${apiBase}${path}`;
+  }
+
+  if (!isHttp && !apiBase) {
     serverHint.classList.remove("hidden");
-  } else if ("serviceWorker" in navigator) {
+  } else if (isCapacitor && !apiBase) {
+    serverHint.innerHTML =
+      "Set <code>apiBaseUrl</code> in <code>config.js</code> to your live backend URL before building the APK.";
+    serverHint.classList.remove("hidden");
+  } else if (!isCapacitor && isHttp && "serviceWorker" in navigator) {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
+  }
+
+  // If Capacitor already holds a valid session token, verify and go straight to index.html
+  if (isCapacitor && apiBase) {
+    const existingToken = localStorage.getItem(TOKEN_KEY);
+    if (existingToken) {
+      fetch(apiUrl("/api/auth/me"), {
+        headers: { Authorization: `Bearer ${existingToken}` },
+      })
+        .then((res) => {
+          if (res.ok) window.location.replace("index.html");
+        })
+        .catch(() => {});
+    }
   }
 
   function showError(msg) {
@@ -69,8 +96,12 @@
       return;
     }
 
-    if (!window.location.protocol.startsWith("http")) {
+    if (!isHttp && !apiBase) {
       showError("Run `npm start` and open http://localhost:3000 to sign in.");
+      return;
+    }
+    if (isCapacitor && !apiBase) {
+      showError("Set apiBaseUrl in config.js to your deployed server URL first.");
       return;
     }
 
@@ -81,9 +112,10 @@
     try {
       const endpoint = mode === "register" ? "/api/auth/register" : "/api/auth/login";
       const body = mode === "register" ? { name, email, password } : { email, password };
-      const res = await fetch(endpoint, {
+      const res = await fetch(apiUrl(endpoint), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify(body),
       });
       const data = await res.json().catch(() => ({}));
@@ -95,9 +127,17 @@
         return;
       }
 
-      window.location.assign("/");
+      if (data.token) {
+        try {
+          localStorage.setItem(TOKEN_KEY, data.token);
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
+
+      window.location.assign(isCapacitor ? "index.html" : "/");
     } catch {
-      showError("Could not reach the server. Make sure `npm start` is running.");
+      showError("Could not reach the server. Check your connection or backend URL.");
       submitBtn.disabled = false;
       submitBtn.textContent = prevText;
     }

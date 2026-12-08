@@ -1,15 +1,13 @@
+require("dotenv").config();
+
 const express = require("express");
 const QRCode = require("qrcode");
-const fs = require("fs/promises");
 const path = require("path");
 const crypto = require("crypto");
+const db = require("./db");
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
-const DATA_DIR = path.join(__dirname, "data");
-const HISTORY_FILE = path.join(DATA_DIR, "history.json");
-const USERS_FILE = path.join(DATA_DIR, "users.json");
-const SESSIONS_FILE = path.join(DATA_DIR, "sessions.json");
 const MAX_HISTORY_ITEMS = 50;
 const SESSION_COOKIE = "qr_session";
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -19,16 +17,45 @@ const VALID_EC_LEVELS = new Set(["L", "M", "Q", "H"]);
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+const ALLOWED_ORIGINS = new Set([
+  "capacitor://localhost",
+  "http://localhost",
+  "https://localhost",
+  ...(process.env.CORS_ORIGIN
+    ? process.env.CORS_ORIGIN.split(",").map((s) => s.trim()).filter(Boolean)
+    : []),
+]);
+
 app.use(express.json({ limit: "64kb" }));
 
-// Prevent serving server source, package metadata, or data files as static assets
+// Allow Capacitor WebView origins and configured CORS origins to call the API
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  if (origin && (ALLOWED_ORIGINS.has(origin) || origin.startsWith("http://localhost:"))) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Access-Control-Allow-Credentials", "true");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+  }
+  if (req.method === "OPTIONS") {
+    return res.status(204).end();
+  }
+  return next();
+});
+
+// Prevent serving server source, package metadata, build folders, or data files as static assets
 app.use((req, res, next) => {
   const reqPath = req.path.toLowerCase();
   if (
     reqPath === "/server.js" ||
+    reqPath === "/db.js" ||
     reqPath === "/package.json" ||
     reqPath === "/package-lock.json" ||
+    reqPath === "/capacitor.config.json" ||
     reqPath.startsWith("/data") ||
+    reqPath.startsWith("/www") ||
+    reqPath.startsWith("/android") ||
+    reqPath.startsWith("/scripts") ||
     reqPath.startsWith("/.")
   ) {
     return res.status(404).end();
@@ -140,22 +167,6 @@ function normalizeQrOptions(input = {}) {
   };
 }
 
-async function readJsonArray(filePath) {
-  try {
-    const raw = await fs.readFile(filePath, "utf8");
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch (err) {
-    if (err.code === "ENOENT") return [];
-    throw err;
-  }
-}
-
-async function writeJsonArray(filePath, items) {
-  await fs.mkdir(DATA_DIR, { recursive: true });
-  await fs.writeFile(filePath, JSON.stringify(items, null, 2), "utf8");
-}
-
 function parseCookies(cookieHeader) {
   const cookies = {};
   if (!cookieHeader) return cookies;
@@ -167,6 +178,16 @@ function parseCookies(cookieHeader) {
     if (key) cookies[key] = decodeURIComponent(val);
   }
   return cookies;
+}
+
+function extractSessionToken(req) {
+  const authHeader = String(req.headers.authorization || "");
+  if (authHeader.toLowerCase().startsWith("bearer ")) {
+    const bearer = authHeader.slice(7).trim();
+    if (bearer) return bearer;
+  }
+  const cookies = parseCookies(req.headers.cookie);
+  return cookies[SESSION_COOKIE] || "";
 }
 
 function hashPassword(password, salt) {
@@ -198,26 +219,19 @@ function clearSessionCookie(res) {
 
 async function createSession(res, userId) {
   const token = crypto.randomBytes(32).toString("hex");
-  const now = Date.now();
-  const sessions = (await readJsonArray(SESSIONS_FILE)).filter((s) => s.expiresAt > now);
-  sessions.push({ token, userId, expiresAt: now + SESSION_TTL_MS });
-  await writeJsonArray(SESSIONS_FILE, sessions);
+  await db.createSession({ token, userId, expiresAt: Date.now() + SESSION_TTL_MS });
   setSessionCookie(res, token);
   return token;
 }
 
 async function getAuthenticatedUser(req) {
-  const cookies = parseCookies(req.headers.cookie);
-  const token = cookies[SESSION_COOKIE];
+  const token = extractSessionToken(req);
   if (!token) return null;
 
-  const now = Date.now();
-  const sessions = await readJsonArray(SESSIONS_FILE);
-  const session = sessions.find((s) => s.token === token && s.expiresAt > now);
+  const session = await db.findValidSession(token, Date.now());
   if (!session) return null;
 
-  const users = await readJsonArray(USERS_FILE);
-  const user = users.find((u) => u.id === session.userId);
+  const user = await db.findUserById(session.userId);
   return user ? sanitizeUser(user) : null;
 }
 
@@ -234,8 +248,17 @@ async function requireAuth(req, res, next) {
   }
 }
 
-app.get("/api/health", (_req, res) => {
-  res.json({ ok: true, timestamp: new Date().toISOString() });
+app.get("/api/health", async (_req, res) => {
+  try {
+    await db.initDb();
+    res.json({
+      ok: true,
+      storage: db.getStorageMode(),
+      timestamp: new Date().toISOString(),
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
 });
 
 app.post("/api/auth/register", async (req, res) => {
@@ -255,8 +278,8 @@ app.post("/api/auth/register", async (req, res) => {
   }
 
   try {
-    const users = await readJsonArray(USERS_FILE);
-    if (users.some((u) => u.email === email)) {
+    const existing = await db.findUserByEmail(email);
+    if (existing) {
       return res.status(409).json({ error: "An account with this email already exists." });
     }
 
@@ -269,11 +292,10 @@ app.post("/api/auth/register", async (req, res) => {
       passwordHash: hashPassword(password, salt),
       createdAt: new Date().toISOString(),
     };
-    users.push(user);
-    await writeJsonArray(USERS_FILE, users);
-    await createSession(res, user.id);
+    await db.createUser(user);
+    const token = await createSession(res, user.id);
 
-    return res.status(201).json({ user: sanitizeUser(user) });
+    return res.status(201).json({ user: sanitizeUser(user), token });
   } catch (err) {
     return res.status(500).json({ error: "Failed to create account." });
   }
@@ -289,31 +311,25 @@ app.post("/api/auth/login", async (req, res) => {
   }
 
   try {
-    const users = await readJsonArray(USERS_FILE);
-    const user = users.find((u) => u.email === email);
+    const user = await db.findUserByEmail(email);
     if (!user || !verifyPassword(password, user.salt, user.passwordHash)) {
       return res.status(401).json({ error: "Invalid email or password." });
     }
 
-    await createSession(res, user.id);
-    return res.json({ user: sanitizeUser(user) });
+    const token = await createSession(res, user.id);
+    return res.json({ user: sanitizeUser(user), token });
   } catch (err) {
     return res.status(500).json({ error: "Failed to sign in." });
   }
 });
 
 app.post("/api/auth/logout", async (req, res) => {
-  const cookies = parseCookies(req.headers.cookie);
-  const token = cookies[SESSION_COOKIE];
+  const token = extractSessionToken(req);
   clearSessionCookie(res);
 
   if (token) {
     try {
-      const sessions = await readJsonArray(SESSIONS_FILE);
-      await writeJsonArray(
-        SESSIONS_FILE,
-        sessions.filter((s) => s.token !== token)
-      );
+      await db.deleteSession(token);
     } catch {
       // Cookie is already cleared on the client
     }
@@ -322,11 +338,15 @@ app.post("/api/auth/logout", async (req, res) => {
 });
 
 app.get("/api/auth/me", async (req, res) => {
-  const user = await getAuthenticatedUser(req);
-  if (!user) {
-    return res.status(401).json({ error: "Not signed in." });
+  try {
+    const user = await getAuthenticatedUser(req);
+    if (!user) {
+      return res.status(401).json({ error: "Not signed in." });
+    }
+    return res.json({ user });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to verify session." });
   }
-  return res.json({ user });
 });
 
 async function handleQrRequest(input, res) {
@@ -370,8 +390,7 @@ app.post("/api/qr", requireAuth, (req, res) => handleQrRequest(req.body || {}, r
 
 app.get("/api/history", requireAuth, async (req, res) => {
   try {
-    const allItems = await readJsonArray(HISTORY_FILE);
-    const items = allItems.filter((item) => item.userId === req.user.id);
+    const items = await db.getUserHistory(req.user.id, MAX_HISTORY_ITEMS);
     res.json({ items });
   } catch (err) {
     res.status(500).json({ error: "Failed to read QR history." });
@@ -404,14 +423,8 @@ app.post("/api/history", requireAuth, async (req, res) => {
   };
 
   try {
-    const allItems = await readJsonArray(HISTORY_FILE);
-    const userItems = [entry, ...allItems.filter((item) => item.userId === req.user.id)].slice(
-      0,
-      MAX_HISTORY_ITEMS
-    );
-    const otherItems = allItems.filter((item) => item.userId !== req.user.id);
-    await writeJsonArray(HISTORY_FILE, [...userItems, ...otherItems]);
-    res.status(201).json({ item: entry, items: userItems });
+    const items = await db.addHistoryItem(entry, MAX_HISTORY_ITEMS);
+    res.status(201).json({ item: entry, items });
   } catch (err) {
     res.status(500).json({ error: "Failed to save QR history." });
   }
@@ -419,18 +432,11 @@ app.post("/api/history", requireAuth, async (req, res) => {
 
 app.delete("/api/history/:id", requireAuth, async (req, res) => {
   try {
-    const allItems = await readJsonArray(HISTORY_FILE);
-    const targetExists = allItems.some(
-      (item) => item.id === req.params.id && item.userId === req.user.id
-    );
-    if (!targetExists) {
+    const result = await db.deleteHistoryItem(req.params.id, req.user.id);
+    if (!result.found) {
       return res.status(404).json({ error: "History item not found." });
     }
-    const remaining = allItems.filter(
-      (item) => !(item.id === req.params.id && item.userId === req.user.id)
-    );
-    await writeJsonArray(HISTORY_FILE, remaining);
-    res.json({ items: remaining.filter((item) => item.userId === req.user.id) });
+    res.json({ items: result.items });
   } catch (err) {
     res.status(500).json({ error: "Failed to delete history item." });
   }
@@ -438,19 +444,30 @@ app.delete("/api/history/:id", requireAuth, async (req, res) => {
 
 app.delete("/api/history", requireAuth, async (req, res) => {
   try {
-    const allItems = await readJsonArray(HISTORY_FILE);
-    const remaining = allItems.filter((item) => item.userId !== req.user.id);
-    await writeJsonArray(HISTORY_FILE, remaining);
-    res.json({ items: [] });
+    const items = await db.clearUserHistory(req.user.id);
+    res.json({ items });
   } catch (err) {
     res.status(500).json({ error: "Failed to clear history." });
   }
 });
 
-if (require.main === module) {
+async function startServer() {
+  const result = await db.initDb();
+  const storageInfo =
+    result.mode === "mongodb"
+      ? `MongoDB (${result.dbName})`
+      : "local JSON fallback (set MONGODB_URI in .env to use MongoDB)";
+
   app.listen(PORT, () => {
-    console.log(`QR Generator backend running at http://localhost:${PORT}`);
+    console.log(`QR Generator backend running at http://localhost:${PORT} using ${storageInfo}`);
   });
 }
 
-module.exports = { app, sanitizePhone, buildQrPayload };
+if (require.main === module) {
+  startServer().catch((err) => {
+    console.error("Failed to start server:", err.message);
+    process.exit(1);
+  });
+}
+
+module.exports = { app, sanitizePhone, buildQrPayload, db };

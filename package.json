@@ -4,13 +4,17 @@
   "description": "Mobile number QR code generator with Express backend and history API",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "mobile:prepare": "node scripts/prepare-mobile.js",
+    "mobile:sync": "node scripts/prepare-mobile.js && npx cap sync android"
   },
   "dependencies": {
     "@capacitor/android": "^9.1.0",
     "@capacitor/cli": "^9.1.0",
     "@capacitor/core": "^9.1.0",
+    "dotenv": "^18.0.10",
     "express": "^4.21.2",
+    "mongodb": "^7.10.0",
     "qrcode": "^1.5.4"
   }
 }
